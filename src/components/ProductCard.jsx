@@ -1,37 +1,30 @@
 import { useState } from 'react'
 import PropTypes from 'prop-types'
 import { useAppDispatch, useAppSelector } from '../store/hooks'
-import { addToCart, clearCartError, clearLastAddedItem } from '../features/cart/cartSlice'
+import { addItemToLocalCart, clearCartError } from '../features/cart/cartSlice'
 
 function ProductCard({ product }) {
   const dispatch = useAppDispatch()
-  const { isLoading, error, lastAddedItem } = useAppSelector((state) => state.cart)
+  const { error } = useAppSelector((state) => state.cart)
   const { user } = useAppSelector((state) => state.auth)
   const [showSuccess, setShowSuccess] = useState(false)
 
-  const handleAddToCart = async () => {
+  const handleAddToCart = () => {
     if (!user) {
       alert('Please login to add items to cart')
       return
     }
 
-    try {
-      await dispatch(addToCart({
-        productId: product.id,
-        userId: user.id,
-        email: user.email,
-        phone: '+1-555-0123' // You can make this dynamic
-      })).unwrap()
+    dispatch(addItemToLocalCart({
+      sku: `SKU-${product.id.toUpperCase()}`,
+      name: product.name,
+      quantity: 1,
+      price: product.price
+    }))
 
-      // Show success message
-      setShowSuccess(true)
-      setTimeout(() => setShowSuccess(false), 3000)
-
-      // Clear any previous errors
-      dispatch(clearLastAddedItem())
-    } catch (error) {
-      console.error('Failed to add to cart:', error)
-    }
+    // Show success message
+    setShowSuccess(true)
+    setTimeout(() => setShowSuccess(false), 3000)
   }
 
   const handleClearError = () => {
@@ -59,25 +52,15 @@ function ProductCard({ product }) {
           </span>
           <button
             onClick={handleAddToCart}
-            disabled={isLoading}
-            className="px-4 py-2 bg-purple-600 hover:bg-purple-700 disabled:bg-purple-400 text-white font-semibold rounded-lg transition duration-200 disabled:cursor-not-allowed flex items-center space-x-2"
+            className="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white font-semibold rounded-lg transition duration-200 flex items-center space-x-2"
           >
-            {isLoading ? (
-              <>
-                <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white"></div>
-                <span>Adding...</span>
-              </>
-            ) : (
-              <>
-                <span>🛒</span>
-                <span>Add to Cart</span>
-              </>
-            )}
+            <span>🛒</span>
+            <span>Add to Cart</span>
           </button>
         </div>
 
         {/* Success Message */}
-        {showSuccess && lastAddedItem?.id === product.id && (
+        {showSuccess && (
           <div className="mt-4 p-3 bg-green-100 dark:bg-green-900 border border-green-400 text-green-700 dark:text-green-200 rounded">
             ✅ Added to cart successfully!
           </div>

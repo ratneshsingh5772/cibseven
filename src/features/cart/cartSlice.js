@@ -46,6 +46,84 @@ const initialProducts = [
   }
 ]
 
+// Helper: load cart items from localStorage
+const loadCartFromStorage = () => {
+  try {
+    const stored = localStorage.getItem('cartItems')
+    return stored ? JSON.parse(stored) : []
+  } catch {
+    return []
+  }
+}
+
+// Helper: save cart items to localStorage
+const saveCartToStorage = (items) => {
+  localStorage.setItem('cartItems', JSON.stringify(items))
+}
+
+// Async thunk: Final Checkout — POST all localStorage items to API
+export const finalCheckout = createAsyncThunk(
+  'cart/finalCheckout',
+  async (_, { getState, rejectWithValue }) => {
+    try {
+      const state = getState()
+      const token = state.auth.token
+      const user = state.auth.user
+      const cartItems = state.cart.cartItems
+
+      if (!token) {
+        throw new Error('Authentication required. Please login again.')
+      }
+
+      if (cartItems.length === 0) {
+        throw new Error('Cart is empty. Add items before checkout.')
+      }
+
+      const userId = user?.id || user?.userId
+      const email = user?.email || user?.sub
+      const phone = user?.phone || '+1-555-0123'
+
+      const cartPayload = {
+        userId,
+        email,
+        phone,
+        items: cartItems.map(item => ({
+          sku: item.sku,
+          name: item.name,
+          quantity: item.quantity,
+          price: item.price
+        })),
+        totalValue: cartItems.reduce((sum, item) => sum + item.price * item.quantity, 0),
+        isVip: false
+      }
+
+      const response = await fetch('http://localhost:8081/cart/add', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+          'Authorization': `Bearer ${token}`,
+        },
+        body: JSON.stringify(cartPayload),
+      })
+
+      if (!response.ok) {
+        const errorText = await response.text()
+        throw new Error(`Checkout failed: ${response.status} ${errorText}`)
+      }
+
+      const data = await response.json()
+
+      // Clear localStorage cart after successful API call
+      localStorage.removeItem('cartItems')
+
+      return data
+    } catch (error) {
+      return rejectWithValue(error.message)
+    }
+  }
+)
+
 // Async thunk for fetching active cart
 export const fetchActiveCart = createAsyncThunk(
   'cart/fetchActiveCart',
@@ -80,138 +158,6 @@ export const fetchActiveCart = createAsyncThunk(
 
       const data = await response.json()
       return data
-    } catch (error) {
-      return rejectWithValue(error.message)
-    }
-  }
-)
-
-// Async thunk for creating new cart
-export const createNewCart = createAsyncThunk(
-  'cart/createNewCart',
-  async ({ userId, email, phone }, { getState, rejectWithValue }) => {
-    try {
-      const state = getState()
-      const token = state.auth.token
-
-      if (!token) {
-        throw new Error('Authentication required')
-      }
-
-      const cartData = {
-        userId,
-        email,
-        phone,
-        items: [],
-        totalValue: 0,
-        isVip: false
-      }
-
-      const response = await fetch('http://localhost:8081/cart/add', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'accept': 'application/json',
-          'Authorization': `Bearer ${token}`,
-        },
-        body: JSON.stringify(cartData),
-      })
-
-      if (!response.ok) {
-        throw new Error('Failed to create cart')
-      }
-
-      const data = await response.json()
-      return data
-    } catch (error) {
-      return rejectWithValue(error.message)
-    }
-  }
-)
-
-// Async thunk for adding item to existing cart
-export const addItemToCart = createAsyncThunk(
-  'cart/addItemToCart',
-  async ({ cartId, sku, name, quantity, price }, { getState, rejectWithValue }) => {
-    try {
-      const state = getState()
-      const token = state.auth.token
-
-      if (!token) {
-        throw new Error('Authentication required')
-      }
-
-      const itemData = {
-        sku,
-        name,
-        quantity,
-        price
-      }
-
-      const response = await fetch(`http://localhost:8081/cart/${cartId}/items`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'accept': 'application/json',
-          'Authorization': `Bearer ${token}`,
-        },
-        body: JSON.stringify(itemData),
-      })
-
-      if (!response.ok) {
-        throw new Error('Failed to add item to cart')
-      }
-
-      const data = await response.json()
-      return data
-    } catch (error) {
-      return rejectWithValue(error.message)
-    }
-  }
-)
-
-// Async thunk for adding item to cart (legacy)
-export const addToCart = createAsyncThunk(
-  'cart/addToCart',
-  async ({ productId, userId, email, phone }, { getState, rejectWithValue }) => {
-    try {
-      const state = getState()
-      const token = state.auth.token
-
-      if (!token) {
-        throw new Error('Authentication required')
-      }
-
-      const product = initialProducts.find(p => p.id === productId)
-      if (!product) {
-        throw new Error('Product not found')
-      }
-
-      const cartData = {
-        userId: userId || 'user_001',
-        email: email || 'john.doe@example.com',
-        phone: phone || '+1-555-0123',
-        items: [productId],
-        totalValue: product.price,
-        isVip: false
-      }
-
-      const response = await fetch('http://localhost:8081/cart/add', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'accept': 'application/json',
-          'Authorization': `Bearer ${token}`,
-        },
-        body: JSON.stringify(cartData),
-      })
-
-      if (!response.ok) {
-        throw new Error('Failed to add item to cart')
-      }
-
-      const data = await response.json()
-      return { ...data, product }
     } catch (error) {
       return rejectWithValue(error.message)
     }
@@ -254,12 +200,13 @@ const cartSlice = createSlice({
   name: 'cart',
   initialState: {
     products: initialProducts,
-    cartItems: [],
+    cartItems: loadCartFromStorage(),
     activeCart: null,
     isLoading: false,
     error: null,
     lastAddedItem: null,
     cartExists: false,
+    checkoutSuccess: false,
   },
   reducers: {
     clearCartError: (state) => {
@@ -268,9 +215,66 @@ const cartSlice = createSlice({
     clearLastAddedItem: (state) => {
       state.lastAddedItem = null
     },
+    clearCheckoutSuccess: (state) => {
+      state.checkoutSuccess = false
+    },
+    // Add item to localStorage cart
+    addItemToLocalCart: (state, action) => {
+      const { sku, name, quantity, price } = action.payload
+      const existingIndex = state.cartItems.findIndex(item => item.sku === sku)
+      if (existingIndex >= 0) {
+        state.cartItems[existingIndex].quantity += quantity
+      } else {
+        state.cartItems.push({ sku, name, quantity, price })
+      }
+      saveCartToStorage(state.cartItems)
+      state.lastAddedItem = action.payload
+    },
+    // Remove item from localStorage cart
+    removeItemFromLocalCart: (state, action) => {
+      const sku = action.payload
+      state.cartItems = state.cartItems.filter(item => item.sku !== sku)
+      saveCartToStorage(state.cartItems)
+    },
+    // Update quantity of item in localStorage cart
+    updateItemQuantity: (state, action) => {
+      const { sku, quantity } = action.payload
+      const item = state.cartItems.find(item => item.sku === sku)
+      if (item) {
+        item.quantity = quantity
+        if (item.quantity <= 0) {
+          state.cartItems = state.cartItems.filter(i => i.sku !== sku)
+        }
+        saveCartToStorage(state.cartItems)
+      }
+    },
+    // Clear entire localStorage cart
+    clearLocalCart: (state) => {
+      state.cartItems = []
+      localStorage.removeItem('cartItems')
+    },
   },
   extraReducers: (builder) => {
     builder
+      // Final checkout cases
+      .addCase(finalCheckout.pending, (state) => {
+        state.isLoading = true
+        state.error = null
+        state.checkoutSuccess = false
+      })
+      .addCase(finalCheckout.fulfilled, (state, action) => {
+        state.isLoading = false
+        state.activeCart = action.payload
+        state.cartExists = true
+        state.cartItems = []
+        state.checkoutSuccess = true
+        state.error = null
+      })
+      .addCase(finalCheckout.rejected, (state, action) => {
+        state.isLoading = false
+        state.error = action.payload
+        state.checkoutSuccess = false
+      })
       // Fetch active cart cases
       .addCase(fetchActiveCart.pending, (state) => {
         state.isLoading = true
@@ -293,50 +297,6 @@ const cartSlice = createSlice({
         state.activeCart = null
         state.cartExists = false
       })
-      // Create new cart cases
-      .addCase(createNewCart.pending, (state) => {
-        state.isLoading = true
-        state.error = null
-      })
-      .addCase(createNewCart.fulfilled, (state, action) => {
-        state.isLoading = false
-        state.activeCart = action.payload
-        state.cartExists = true
-        state.error = null
-      })
-      .addCase(createNewCart.rejected, (state, action) => {
-        state.isLoading = false
-        state.error = action.payload
-      })
-      // Add item to cart cases
-      .addCase(addItemToCart.pending, (state) => {
-        state.isLoading = true
-        state.error = null
-      })
-      .addCase(addItemToCart.fulfilled, (state, action) => {
-        state.isLoading = false
-        state.activeCart = action.payload
-        state.error = null
-      })
-      .addCase(addItemToCart.rejected, (state, action) => {
-        state.isLoading = false
-        state.error = action.payload
-      })
-      // Add to cart cases (legacy)
-      .addCase(addToCart.pending, (state) => {
-        state.isLoading = true
-        state.error = null
-      })
-      .addCase(addToCart.fulfilled, (state, action) => {
-        state.isLoading = false
-        state.cartItems.push(action.payload)
-        state.lastAddedItem = action.payload.product
-        state.error = null
-      })
-      .addCase(addToCart.rejected, (state, action) => {
-        state.isLoading = false
-        state.error = action.payload
-      })
       // Remove from cart cases
       .addCase(removeFromCart.pending, (state) => {
         state.isLoading = true
@@ -354,6 +314,14 @@ const cartSlice = createSlice({
   },
 })
 
-export const { clearCartError, clearLastAddedItem } = cartSlice.actions
+export const {
+  clearCartError,
+  clearLastAddedItem,
+  clearCheckoutSuccess,
+  addItemToLocalCart,
+  removeItemFromLocalCart,
+  updateItemQuantity,
+  clearLocalCart
+} = cartSlice.actions
 export default cartSlice.reducer
 
